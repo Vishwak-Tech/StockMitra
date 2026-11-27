@@ -2,6 +2,10 @@ const {
   getDashboardSummary,
 } = require("../services/dashboardService");
 
+const {
+  getInventory,
+} = require("../services/inventoryService");
+
 const express = require("express");
 const { checkDatabaseConnection } = require("../config/db");
 
@@ -52,5 +56,117 @@ router.get("/dashboard", async (req, res) => {
     });
   }
 });
+
+
+router.get("/inventory", async (req, res) => {
+  try {
+    const {
+      page: rawPage,
+      limit: rawLimit,
+      search,
+      branch,
+      category,
+      status = "all",
+    } = req.query;
+
+    // Validate positive integer query parameters.
+    function parsePositiveInteger(value, defaultValue) {
+      if (value === undefined) return defaultValue;
+
+      if (
+        typeof value !== "string" ||
+        !/^[1-9]\d*$/.test(value)
+      ) {
+        return null;
+      }
+
+      const parsed = Number(value);
+
+      return Number.isSafeInteger(parsed) ? parsed : null;
+    }
+
+    const page = parsePositiveInteger(rawPage, 1);
+    const limit = parsePositiveInteger(rawLimit, 10);
+
+    if (page === null) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_PAGE",
+        message: "Page must be a positive integer",
+      });
+    }
+
+    if (limit === null || limit > 50) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_LIMIT",
+        message: "Limit must be an integer between 1 and 50",
+      });
+    }
+
+    const allowedStatuses = [
+      "all",
+      "low",
+      "dead",
+      "excess",
+      "healthy",
+    ];
+
+    if (
+      typeof status !== "string" ||
+      !allowedStatuses.includes(status)
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_STATUS",
+        message: "Status must be all, low, dead, excess, or healthy",
+      });
+    }
+
+    const optionalFilters = { search, branch, category };
+
+    for (const [key, value] of Object.entries(optionalFilters)) {
+      if (
+        value !== undefined &&
+        (
+          typeof value !== "string" ||
+          value.trim().length === 0 ||
+          value.length > 100
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "INVALID_FILTER",
+          message: `${key} must be a non-empty string of at most 100 characters`,
+        });
+      }
+    }
+
+    const result = await getInventory({
+      page,
+      limit,
+      search: search?.trim(),
+      branch: branch?.trim(),
+      category: category?.trim(),
+      status,
+    });
+
+    return res.status(200).json({
+      success: true,
+      code: "INVENTORY_FETCHED",
+      message: "Inventory retrieved successfully",
+      data: result,
+    });
+  } catch (error) {
+    console.error("Inventory fetch failed:", error);
+
+    return res.status(500).json({
+      success: false,
+      code: "INVENTORY_FETCH_FAILED",
+      message: "Unable to retrieve inventory",
+    });
+  }
+});
+
 
 module.exports = router;
