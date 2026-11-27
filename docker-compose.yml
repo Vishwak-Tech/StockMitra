@@ -1,0 +1,56 @@
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: stockmitra-db
+    environment:
+      POSTGRES_DB: stockmitra
+      POSTGRES_USER: stockmitra
+      POSTGRES_PASSWORD: stockmitra_dev_password
+      TZ: Asia/Kolkata
+      PGTZ: Asia/Kolkata
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./server/db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stockmitra -d stockmitra"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: stockmitra-server
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgres://stockmitra:stockmitra_dev_password@db:5432/stockmitra
+      DEMO_MODE: "true"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TZ: Asia/Kolkata
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: stockmitra-client
+    ports:
+      - "5173:5173"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
