@@ -7,6 +7,8 @@ const {
 } = require("../services/inventoryService");
 
 const {
+  createTransferRecommendation,
+  getTransfers,
   approveTransfer,
   rejectTransfer,
 } = require("../services/transferService");
@@ -172,6 +174,114 @@ router.get("/inventory", async (req, res) => {
     });
   }
 });
+
+
+router.get("/transfers", async (req, res) => {
+  try {
+    const {
+      status = "all",
+      page: rawPage = "1",
+      limit: rawLimit = "10",
+    } = req.query;
+
+    const allowedStatuses = [
+      "all",
+      "pending",
+      "approved",
+      "rejected",
+    ];
+
+    if (
+      typeof status !== "string" ||
+      !allowedStatuses.includes(status)
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_TRANSFER_STATUS",
+        message: "Status must be all, pending, approved, or rejected",
+      });
+    }
+
+    const page = Number(rawPage);
+    const limit = Number(rawLimit);
+
+    if (
+      !/^[1-9]\d*$/.test(rawPage) ||
+      !Number.isSafeInteger(page)
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_PAGE",
+        message: "Page must be a positive integer",
+      });
+    }
+
+    if (
+      !/^[1-9]\d*$/.test(rawLimit) ||
+      !Number.isSafeInteger(limit) ||
+      limit > 50
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_LIMIT",
+        message: "Limit must be between 1 and 50",
+      });
+    }
+
+    const data = await getTransfers({ status, page, limit });
+
+    return res.status(200).json({
+      success: true,
+      code: "TRANSFERS_FETCHED",
+      message: "Transfers retrieved successfully",
+      data,
+    });
+  } catch (error) {
+    console.error("Transfer fetch failed:", error);
+
+    return res.status(500).json({
+      success: false,
+      code: "TRANSFERS_FETCH_FAILED",
+      message: "Unable to retrieve transfers",
+    });
+  }
+});
+
+router.post("/transfers", async (req, res) => {
+  try {
+    const {
+      productId,
+      sourceBranchId,
+      destinationBranchId,
+    } = req.body || {};
+
+    const result = await createTransferRecommendation({
+      productId,
+      sourceBranchId,
+      destinationBranchId,
+    });
+
+    return res.status(result.existing ? 200 : 201).json({
+      success: true,
+      code: result.existing
+        ? "TRANSFER_ALREADY_PENDING"
+        : "TRANSFER_CREATED",
+      message: result.existing
+        ? "A pending recommendation already exists"
+        : "Transfer recommendation created successfully",
+      data: result,
+    });
+  } catch (error) {
+    console.error("Transfer creation failed:", error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || "TRANSFER_CREATION_FAILED",
+      message: error.message || "Unable to create transfer recommendation",
+    });
+  }
+});
+
 
 
 router.post("/transfers/:id/approve", async (req, res) => {

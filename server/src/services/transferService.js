@@ -1,5 +1,5 @@
 
-const { pool } = require("../config/db");
+const { pool, query } = require("../config/db");
 
 function createServiceError(message, statusCode, code) {
   const error = new Error(message);
@@ -9,9 +9,16 @@ function createServiceError(message, statusCode, code) {
 }
 
 function validatePositiveInteger(value, fieldName) {
+  const isValidType =
+    typeof value === "number" ||
+    (typeof value === "string" && /^[1-9]\d*$/.test(value));
+
+  const numericValue = Number(value);
+
   if (
-    !Number.isSafeInteger(Number(value)) ||
-    Number(value) <= 0
+    !isValidType ||
+    !Number.isSafeInteger(numericValue) ||
+    numericValue <= 0
   ) {
     throw createServiceError(
       `${fieldName} must be a positive integer`,
@@ -20,7 +27,7 @@ function validatePositiveInteger(value, fieldName) {
     );
   }
 
-  return Number(value);
+  return numericValue;
 }
 
 function validateOptionalBranchId(value, fieldName) {
@@ -44,14 +51,12 @@ async function fetchEnrichedPendingTransfer(dbClient, productId) {
         db.name AS destination_branch,
         db.city AS destination_city
       FROM stock_transfers st
-      JOIN products p
-        ON p.id = st.product_id
-      JOIN branches sb
-        ON sb.id = st.source_branch_id
-      JOIN branches db
-        ON db.id = st.destination_branch_id
+      JOIN products p ON p.id = st.product_id
+      JOIN branches sb ON sb.id = st.source_branch_id
+      JOIN branches db ON db.id = st.destination_branch_id
       WHERE st.product_id = $1
         AND st.status = 'PENDING'
+      ORDER BY st.created_at DESC, st.id DESC
       LIMIT 1
     `,
     [productId]
@@ -136,7 +141,6 @@ async function createTransferRecommendation({
   }
 
   const client = await pool.connect();
-
   let transactionStarted = false;
 
   try {
@@ -264,20 +268,55 @@ async function createTransferRecommendation({
       [productId, sourceBranchId, destinationBranchId]
     );
 
-    // 5. Handle unavailable transfer opportunities.
+    // 5. Classify unavailable opportunities using the owner's constraints.
+    // Check source and destination eligibility independently.
     if (pairResult.rowCount === 0) {
-      const hasSurplus = metrics.some(
-        (item) => BigInt(item.transferable) > 0n
-      );
+      const hasEligibleSource = metrics.some((item) => {
+        const matchesSource =
+          sourceBranchId === null ||
+          Number(item.branch_id) === sourceBranchId;
+
+        return (
+          matchesSource &&
+          BigInt(item.transferable) > 0n
+        );
+      });
+
+      const hasEligibleDestination = metrics.some((item) => {
+        const matchesDestination =
+          destinationBranchId === null ||
+          Number(item.branch_id) === destinationBranchId;
+
+        return (
+          matchesDestination &&
+          BigInt(item.unmet_demand) > 0n
+        );
+      });
+
+      if (!hasEligibleSource) {
+        throw createServiceError(
+          sourceBranchId === null
+            ? "No branch has safely transferable stock for this product"
+            : "The selected source branch has no safely transferable stock for this product",
+          409,
+          "NO_SURPLUS"
+        );
+      }
+
+      if (!hasEligibleDestination) {
+        throw createServiceError(
+          destinationBranchId === null
+            ? "No branch currently has unmet demand for this product"
+            : "The selected destination branch has no unmet demand for this product",
+          409,
+          "NO_UNMET_DEMAND"
+        );
+      }
 
       throw createServiceError(
-        hasSurplus
-          ? "No branch currently has unmet demand"
-          : "No branch has transferable stock",
+        "No valid source and destination combination is available for this product",
         409,
-        hasSurplus
-          ? "NO_UNMET_DEMAND"
-          : "NO_SURPLUS"
+        "NO_VALID_TRANSFER"
       );
     }
 
@@ -354,10 +393,11 @@ async function createTransferRecommendation({
       productId
     );
 
-    if (!created || created.id !== insertResult.rows[0].id) {
-      throw new Error(
-        "Created transfer could not be retrieved"
-      );
+    if (
+      !created ||
+      String(created.id) !== String(insertResult.rows[0].id)
+    ) {
+      throw new Error("Created transfer could not be retrieved");
     }
 
     await client.query("COMMIT");
@@ -377,12 +417,13 @@ async function createTransferRecommendation({
           rollbackError
         );
       }
-
-      transactionStarted = false;
     }
 
     // Recover from the partial unique index race.
-    if (error.code === "23505") {
+    if (
+      error.code === "23505" &&
+      error.constraint === "uq_one_pending_transfer_per_sku"
+    ) {
       const existing = await pool.query(
         `
           SELECT
@@ -403,6 +444,7 @@ async function createTransferRecommendation({
             ON db.id = st.destination_branch_id
           WHERE st.product_id = $1
             AND st.status = 'PENDING'
+          ORDER BY st.created_at DESC, st.id DESC
           LIMIT 1
         `,
         [productId]
@@ -429,7 +471,6 @@ async function createTransferRecommendation({
     client.release();
   }
 }
-
 
 async function fetchTransferById(dbClient, transferId) {
   const result = await dbClient.query(
@@ -799,8 +840,124 @@ async function rejectTransfer(transferId) {
   }
 }
 
+async function getTransfers({
+  status = "all",
+  page = 1,
+  limit = 10,
+} = {}) {
+  const allowedStatuses = [
+    "all",
+    "pending",
+    "approved",
+    "rejected",
+  ];
+
+  if (!allowedStatuses.includes(status)) {
+    throw createServiceError(
+      "Status must be all, pending, approved, or rejected",
+      400,
+      "INVALID_TRANSFER_STATUS"
+    );
+  }
+
+  if (!Number.isSafeInteger(page) || page < 1) {
+    throw createServiceError(
+      "Page must be a positive integer",
+      400,
+      "INVALID_PAGE"
+    );
+  }
+
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+    throw createServiceError(
+      "Limit must be an integer between 1 and 50",
+      400,
+      "INVALID_LIMIT"
+    );
+  }
+
+  const offset = (page - 1) * limit;
+
+  if (!Number.isSafeInteger(offset)) {
+    throw createServiceError(
+      "Requested page is too large",
+      400,
+      "INVALID_PAGE"
+    );
+  }
+
+  const statusCondition =
+    status === "all" ? "" : "WHERE st.status = $1";
+
+  const values =
+    status === "all"
+      ? [limit, offset]
+      : [status.toUpperCase(), limit, offset];
+
+  const limitPosition = status === "all" ? "$1" : "$2";
+  const offsetPosition = status === "all" ? "$2" : "$3";
+
+  const [countResult, transfersResult] = await Promise.all([
+    query(
+      `
+        SELECT COUNT(*)::INT AS total
+        FROM stock_transfers st
+        ${statusCondition}
+      `,
+      status === "all" ? [] : [status.toUpperCase()]
+    ),
+
+    query(
+      `
+        SELECT
+          st.id,
+          st.product_id,
+          st.source_branch_id,
+          st.destination_branch_id,
+          st.quantity,
+          st.status,
+          st.explanation,
+          st.created_at,
+          st.resolved_at,
+          p.sku,
+          p.name AS product_name,
+          p.unit_cost,
+          sb.name AS source_branch,
+          sb.city AS source_city,
+          db.name AS destination_branch,
+          db.city AS destination_city
+        FROM stock_transfers st
+        JOIN products p ON p.id = st.product_id
+        JOIN branches sb ON sb.id = st.source_branch_id
+        JOIN branches db ON db.id = st.destination_branch_id
+        ${statusCondition}
+        ORDER BY st.created_at DESC, st.id DESC
+        LIMIT ${limitPosition}
+        OFFSET ${offsetPosition}
+      `,
+      values
+    ),
+  ]);
+
+  const total = countResult.rows[0].total;
+  const totalPages = Math.ceil(total / limit);
+
+  return {
+    items: transfersResult.rows,
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
+    },
+  };
+}
+
 module.exports = {
   createTransferRecommendation,
+  getTransfers,
   approveTransfer,
   rejectTransfer,
 };

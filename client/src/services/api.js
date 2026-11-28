@@ -43,3 +43,97 @@ export async function getInventory({
 
   return result.data;
 }
+
+
+export async function getTransfers({
+  status = "all",
+  page = 1,
+  limit = 10,
+} = {}) {
+  const params = new URLSearchParams({
+    status,
+    page: String(page),
+    limit: String(limit),
+  });
+
+  const response = await fetch(
+    `${API_BASE_URL}/transfers?${params.toString()}`
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Unable to fetch transfers");
+  }
+
+  return result.data;
+}
+
+export async function createTransferRecommendation({
+  productId,
+  sourceBranchId,
+  destinationBranchId,
+}) {
+  const response = await fetch(`${API_BASE_URL}/transfers`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      productId,
+      ...(sourceBranchId ? { sourceBranchId: Number(sourceBranchId) } : {}),
+      ...(destinationBranchId
+        ? { destinationBranchId: Number(destinationBranchId) }
+        : {}),
+    }),
+  });
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    const error = new Error(
+      result.message || "Unable to create recommendation"
+    );
+    error.code = result.code;
+    error.status = response.status;
+    throw error;
+  }
+
+  return result.data;
+}
+
+export async function approveTransfer(transferId) {
+  const response = await fetch(
+    `${API_BASE_URL}/transfers/${transferId}/approve`,
+    { method: "POST" }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    const error = new Error(result.message || "Unable to approve transfer");
+    error.code = result.code;
+    error.status = response.status;
+    throw error;
+  }
+
+  return result.data;
+}
+
+export async function rejectTransfer(transferId) {
+  const response = await fetch(
+    `${API_BASE_URL}/transfers/${transferId}/reject`,
+    { method: "POST" }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    const error = new Error(result.message || "Unable to reject transfer");
+    error.code = result.code;
+    error.status = response.status;
+    throw error;
+  }
+
+  return result.data;
+}

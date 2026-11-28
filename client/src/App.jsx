@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 import {
   IndianRupee,
@@ -17,6 +16,7 @@ import Header from "./components/Header";
 import MetricCard from "./components/MetricCard";
 import Inventory from "./pages/Inventory";
 import { getDashboardSummary } from "./services/api";
+import Transfers from "./pages/Transfers";
 
 function formatCurrency(value) {
   return new Intl.NumberFormat("en-IN", {
@@ -58,14 +58,18 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
         },
         {
           title: "Low-stock Alerts",
-          value: Number(dashboard.low_stock_positions ?? 0).toLocaleString("en-IN"),
+          value: Number(dashboard.low_stock_positions ?? 0).toLocaleString(
+            "en-IN",
+          ),
           description: "Positions below safety stock",
           icon: AlertTriangle,
           accent: "amber",
         },
         {
           title: "Pending Transfers",
-          value: Number(dashboard.pending_transfers ?? 0).toLocaleString("en-IN"),
+          value: Number(dashboard.pending_transfers ?? 0).toLocaleString(
+            "en-IN",
+          ),
           description: `${dashboard.pending_transfer_units ?? 0} units awaiting approval`,
           icon: ArrowLeftRight,
           accent: "emerald",
@@ -109,7 +113,8 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
                 Meet your StockMitra Assistant
               </h3>
               <p className="mt-1 text-sm text-slate-600">
-                Discover excess stock, identify shortages and recommend safe transfers.
+                Discover excess stock, identify shortages and recommend safe
+                transfers.
               </p>
             </div>
           </div>
@@ -146,9 +151,7 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
           <DashboardSkeleton />
         ) : error && !dashboard ? (
           <div className="rounded-2xl border border-rose-200 bg-white p-6">
-            <p className="font-semibold text-rose-700">
-              Dashboard unavailable
-            </p>
+            <p className="font-semibold text-rose-700">Dashboard unavailable</p>
             <p className="mt-2 text-sm text-slate-500">{error}</p>
             <button
               type="button"
@@ -299,11 +302,11 @@ function App() {
             />
           ) : activePage === "Inventory" ? (
             <Inventory />
+          ) : activePage === "Transfers" ? (
+            <Transfers />
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
-              <h2 className="text-xl font-semibold text-ink">
-                {activePage}
-              </h2>
+              <h2 className="text-xl font-semibold text-ink">{activePage}</h2>
               <p className="mt-2 text-sm text-slate-500">
                 This section is coming in the next development milestone.
               </p>
