@@ -11,18 +11,24 @@ import {
 } from "lucide-react";
 
 const navigation = [
-  { label: "Overview", icon: LayoutDashboard, active: true },
+  { label: "Overview", icon: LayoutDashboard },
   { label: "Inventory", icon: Package },
   { label: "Transfers", icon: ArrowLeftRight },
   { label: "Branches", icon: Warehouse },
   { label: "Activity", icon: History },
 ];
 
-export default function Sidebar({ open, onClose }) {
+export default function Sidebar({
+  open,
+  onClose,
+  activePage,
+  onNavigate,
+}) {
   return (
     <>
       {open && (
         <button
+          type="button"
           aria-label="Close navigation"
           onClick={onClose}
           className="fixed inset-0 z-40 bg-slate-950/30 lg:hidden"
@@ -39,6 +45,7 @@ export default function Sidebar({ open, onClose }) {
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand text-white">
               <Store size={21} />
             </div>
+
             <div>
               <h1 className="text-lg font-bold tracking-tight text-ink">
                 StockMitra
@@ -50,6 +57,7 @@ export default function Sidebar({ open, onClose }) {
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close sidebar"
             className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"
@@ -63,25 +71,31 @@ export default function Sidebar({ open, onClose }) {
             Workspace
           </p>
 
-          <nav className="space-y-1">
-            {navigation.map(({ label, icon: Icon, active }) => (
-              <button
-                key={label}
-                type="button"
-                disabled={!active}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition ${
-                  active
-                    ? "bg-emerald-50 text-brand"
-                    : "cursor-not-allowed text-slate-500 opacity-75"
-                }`}
-              >
-                <Icon size={19} strokeWidth={1.9} />
-                {label}
-                {label === "Overview" && (
-                  <span className="ml-auto h-1.5 w-1.5 rounded-full bg-brand" />
-                )}
-              </button>
-            ))}
+          <nav className="space-y-1" aria-label="Main navigation">
+            {navigation.map(({ label, icon: Icon }) => {
+              const active = activePage === label;
+
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => onNavigate(label)}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition ${
+                    active
+                      ? "bg-emerald-50 text-brand"
+                      : "text-slate-500 hover:bg-slate-50 hover:text-ink"
+                  }`}
+                >
+                  <Icon size={19} strokeWidth={1.9} />
+                  {label}
+
+                  {active && (
+                    <span className="ml-auto h-1.5 w-1.5 rounded-full bg-brand" />
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
@@ -89,7 +103,7 @@ export default function Sidebar({ open, onClose }) {
           <button
             type="button"
             disabled
-            className="flex w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 py-3 text-sm text-slate-500"
+            className="flex w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 py-3 text-sm text-slate-500 opacity-60"
           >
             <Settings size={19} />
             Settings
