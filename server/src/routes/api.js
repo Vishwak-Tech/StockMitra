@@ -6,6 +6,11 @@ const {
   getInventory,
 } = require("../services/inventoryService");
 
+const {
+  approveTransfer,
+  rejectTransfer,
+} = require("../services/transferService");
+
 const express = require("express");
 const { checkDatabaseConnection } = require("../config/db");
 
@@ -164,6 +169,57 @@ router.get("/inventory", async (req, res) => {
       success: false,
       code: "INVENTORY_FETCH_FAILED",
       message: "Unable to retrieve inventory",
+    });
+  }
+});
+
+
+router.post("/transfers/:id/approve", async (req, res) => {
+  try {
+    const result = await approveTransfer(req.params.id);
+
+    return res.status(200).json({
+      success: true,
+      code: result.existing
+        ? "TRANSFER_ALREADY_APPROVED"
+        : "TRANSFER_APPROVED",
+      message: result.existing
+        ? "Transfer was already approved"
+        : "Transfer approved successfully",
+      data: result,
+    });
+  } catch (error) {
+    console.error("Transfer approval failed:", error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || "TRANSFER_APPROVAL_FAILED",
+      message: error.message || "Unable to approve transfer",
+    });
+  }
+});
+
+router.post("/transfers/:id/reject", async (req, res) => {
+  try {
+    const result = await rejectTransfer(req.params.id);
+
+    return res.status(200).json({
+      success: true,
+      code: result.existing
+        ? "TRANSFER_ALREADY_REJECTED"
+        : "TRANSFER_REJECTED",
+      message: result.existing
+        ? "Transfer was already rejected"
+        : "Transfer rejected successfully",
+      data: result,
+    });
+  } catch (error) {
+    console.error("Transfer rejection failed:", error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || "TRANSFER_REJECTION_FAILED",
+      message: error.message || "Unable to reject transfer",
     });
   }
 });

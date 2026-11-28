@@ -430,6 +430,377 @@ async function createTransferRecommendation({
   }
 }
 
+
+async function fetchTransferById(dbClient, transferId) {
+  const result = await dbClient.query(
+    `
+      SELECT
+        st.*,
+        p.sku,
+        p.name AS product_name,
+        p.unit_cost,
+        sb.name AS source_branch,
+        sb.city AS source_city,
+        db.name AS destination_branch,
+        db.city AS destination_city
+      FROM stock_transfers st
+      JOIN products p ON p.id = st.product_id
+      JOIN branches sb ON sb.id = st.source_branch_id
+      JOIN branches db ON db.id = st.destination_branch_id
+      WHERE st.id = $1
+    `,
+    [transferId]
+  );
+
+  return result.rows[0] || null;
+}
+
+async function approveTransfer(transferId) {
+  transferId = validatePositiveInteger(transferId, "transferId");
+
+  const client = await pool.connect();
+  let transactionStarted = false;
+
+  try {
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    // 1. Lock the transfer.
+    const transferResult = await client.query(
+      `
+        SELECT *
+        FROM stock_transfers
+        WHERE id = $1
+        FOR UPDATE
+      `,
+      [transferId]
+    );
+
+    if (transferResult.rowCount === 0) {
+      throw createServiceError(
+        "Transfer not found",
+        404,
+        "TRANSFER_NOT_FOUND"
+      );
+    }
+
+    const transfer = transferResult.rows[0];
+
+    // Duplicate approval must never move inventory again.
+    if (transfer.status === "APPROVED") {
+      const existing = await fetchTransferById(client, transferId);
+
+      await client.query("COMMIT");
+      transactionStarted = false;
+
+      return { transfer: existing, existing: true };
+    }
+
+    if (transfer.status !== "PENDING") {
+      throw createServiceError(
+        "Only pending transfers can be approved",
+        409,
+        "TRANSFER_NOT_PENDING"
+      );
+    }
+
+    const branchIds = [
+      transfer.source_branch_id,
+      transfer.destination_branch_id,
+    ].sort((a, b) => a - b);
+
+    // 2. Lock both inventory positions in deterministic order.
+    const inventoryResult = await client.query(
+      `
+        SELECT id, branch_id, on_hand, reserved
+        FROM inventory
+        WHERE product_id = $1
+          AND branch_id = ANY($2::INT[])
+        ORDER BY branch_id ASC
+        FOR UPDATE
+      `,
+      [transfer.product_id, branchIds]
+    );
+
+    if (inventoryResult.rowCount !== 2) {
+      throw createServiceError(
+        "Source or destination inventory position not found",
+        409,
+        "INVENTORY_POSITION_MISSING"
+      );
+    }
+
+    const sourceInventory = inventoryResult.rows.find(
+      (row) => row.branch_id === transfer.source_branch_id
+    );
+
+    const destinationInventory = inventoryResult.rows.find(
+      (row) => row.branch_id === transfer.destination_branch_id
+    );
+
+    // 3. Recalculate fresh metrics, excluding this pending transfer.
+    const metricsResult = await client.query(
+      `
+        SELECT branch_id, transferable, unmet_demand
+        FROM inventory_metrics($1::BIGINT)
+        WHERE product_id = $2
+          AND branch_id = ANY($3::INT[])
+      `,
+      [transfer.id, transfer.product_id, branchIds]
+    );
+
+    const sourceMetrics = metricsResult.rows.find(
+      (row) => row.branch_id === transfer.source_branch_id
+    );
+
+    const destinationMetrics = metricsResult.rows.find(
+      (row) => row.branch_id === transfer.destination_branch_id
+    );
+
+    if (!sourceMetrics || !destinationMetrics) {
+      throw createServiceError(
+        "Unable to recalculate transfer metrics",
+        409,
+        "TRANSFER_METRICS_UNAVAILABLE"
+      );
+    }
+
+    const quantity = BigInt(transfer.quantity);
+    const transferable = BigInt(sourceMetrics.transferable);
+    const unmetDemand = BigInt(destinationMetrics.unmet_demand);
+
+    // 4. Reject stale recommendations without changing their status.
+    if (
+      quantity > transferable ||
+      quantity > unmetDemand
+    ) {
+      throw createServiceError(
+        "Inventory has changed. Reject this recommendation and recalculate.",
+        409,
+        "TRANSFER_STALE"
+      );
+    }
+
+    // 5. Decrease source inventory.
+    const sourceUpdate = await client.query(
+      `
+        UPDATE inventory
+        SET
+          on_hand = on_hand - $1,
+          updated_at = NOW()
+        WHERE id = $2
+          AND on_hand - reserved >= $1
+        RETURNING on_hand
+      `,
+      [transfer.quantity, sourceInventory.id]
+    );
+
+    if (sourceUpdate.rowCount !== 1) {
+      throw createServiceError(
+        "Insufficient available source inventory",
+        409,
+        "INSUFFICIENT_SOURCE_STOCK"
+      );
+    }
+
+    // 6. Increase destination inventory.
+    const destinationUpdate = await client.query(
+      `
+        UPDATE inventory
+        SET
+          on_hand = on_hand + $1,
+          updated_at = NOW()
+        WHERE id = $2
+        RETURNING on_hand
+      `,
+      [transfer.quantity, destinationInventory.id]
+    );
+
+    if (destinationUpdate.rowCount !== 1) {
+      throw createServiceError(
+        "Unable to update destination inventory",
+        409,
+        "DESTINATION_UPDATE_FAILED"
+      );
+    }
+
+    const sourceAfter = sourceUpdate.rows[0].on_hand;
+    const destinationAfter = destinationUpdate.rows[0].on_hand;
+
+    // 7. Insert immutable source ledger entry.
+    await client.query(
+      `
+        INSERT INTO stock_movements (
+          transfer_id,
+          movement_type,
+          branch_id,
+          product_id,
+          quantity_change,
+          on_hand_before,
+          on_hand_after
+        )
+        VALUES ($1, 'TRANSFER_OUT', $2, $3, $4, $5, $6)
+      `,
+      [
+        transfer.id,
+        transfer.source_branch_id,
+        transfer.product_id,
+        -transfer.quantity,
+        sourceInventory.on_hand,
+        sourceAfter,
+      ]
+    );
+
+    // 8. Insert immutable destination ledger entry.
+    await client.query(
+      `
+        INSERT INTO stock_movements (
+          transfer_id,
+          movement_type,
+          branch_id,
+          product_id,
+          quantity_change,
+          on_hand_before,
+          on_hand_after
+        )
+        VALUES ($1, 'TRANSFER_IN', $2, $3, $4, $5, $6)
+      `,
+      [
+        transfer.id,
+        transfer.destination_branch_id,
+        transfer.product_id,
+        transfer.quantity,
+        destinationInventory.on_hand,
+        destinationAfter,
+      ]
+    );
+
+    // 9. Mark transfer approved.
+    await client.query(
+      `
+        UPDATE stock_transfers
+        SET
+          status = 'APPROVED',
+          resolved_at = NOW()
+        WHERE id = $1
+      `,
+      [transfer.id]
+    );
+
+    const approvedTransfer = await fetchTransferById(
+      client,
+      transfer.id
+    );
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    return {
+      transfer: approvedTransfer,
+      existing: false,
+    };
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Approval rollback failed:", rollbackError);
+      }
+    }
+
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function rejectTransfer(transferId) {
+  transferId = validatePositiveInteger(transferId, "transferId");
+
+  const client = await pool.connect();
+  let transactionStarted = false;
+
+  try {
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    const result = await client.query(
+      `
+        SELECT id, status
+        FROM stock_transfers
+        WHERE id = $1
+        FOR UPDATE
+      `,
+      [transferId]
+    );
+
+    if (result.rowCount === 0) {
+      throw createServiceError(
+        "Transfer not found",
+        404,
+        "TRANSFER_NOT_FOUND"
+      );
+    }
+
+    const transfer = result.rows[0];
+
+    if (transfer.status === "REJECTED") {
+      const existing = await fetchTransferById(client, transferId);
+
+      await client.query("COMMIT");
+      transactionStarted = false;
+
+      return { transfer: existing, existing: true };
+    }
+
+    if (transfer.status !== "PENDING") {
+      throw createServiceError(
+        "Only pending transfers can be rejected",
+        409,
+        "TRANSFER_NOT_PENDING"
+      );
+    }
+
+    await client.query(
+      `
+        UPDATE stock_transfers
+        SET
+          status = 'REJECTED',
+          resolved_at = NOW()
+        WHERE id = $1
+      `,
+      [transferId]
+    );
+
+    const rejectedTransfer = await fetchTransferById(
+      client,
+      transferId
+    );
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    return {
+      transfer: rejectedTransfer,
+      existing: false,
+    };
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Rejection rollback failed:", rollbackError);
+      }
+    }
+
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   createTransferRecommendation,
+  approveTransfer,
+  rejectTransfer,
 };
