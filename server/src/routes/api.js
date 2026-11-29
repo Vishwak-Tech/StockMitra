@@ -16,6 +16,7 @@ const {
 const express = require("express");
 const { checkDatabaseConnection } = require("../config/db");
 const { getActivity } = require("../services/activityService");
+const { getBranches } = require("../services/branchService");
 
 const router = express.Router();
 
@@ -368,5 +369,25 @@ router.get("/activity", async (req, res) => {
   }
 });
 
+router.get("/branches", async (req, res) => {
+  try {
+    const data = await getBranches();
+
+    return res.status(200).json({
+      success: true,
+      code: "BRANCHES_FETCHED",
+      message: "Branch summaries retrieved successfully",
+      data,
+    });
+  } catch (error) {
+    console.error("Branch fetch failed:", error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || "BRANCHES_FETCH_FAILED",
+      message: error.message || "Unable to retrieve branches",
+    });
+  }
+});
 
 module.exports = router;

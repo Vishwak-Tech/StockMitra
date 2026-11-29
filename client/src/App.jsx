@@ -15,6 +15,7 @@ import MetricCard from "./components/MetricCard";
 import Inventory from "./pages/Inventory";
 import Transfers from "./pages/Transfers";
 import Activity from "./pages/Activity";
+import Branches from "./pages/Branches";
 import StockMitraAssistant from "./components/StockMitraAssistant";
 
 import { parseCommand } from "./utils/commandParser";
@@ -404,6 +405,8 @@ function App() {
             <Inventory />
           ) : activePage === "Transfers" ? (
             <Transfers />
+          ) : activePage === "Branches" ? (
+            <Branches />
           ) : activePage === "Activity" ? (
             <Activity />
           ) : (

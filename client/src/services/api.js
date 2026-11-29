@@ -170,3 +170,16 @@ export async function getActivity({
   return result.data;
 }
 
+export async function getBranches() {
+  const response = await fetch(`${API_BASE_URL}/branches`);
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(
+      result.message || "Unable to fetch branches"
+    );
+  }
+
+  return result.data;
+}
