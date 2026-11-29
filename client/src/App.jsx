@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 import {
   IndianRupee,
@@ -15,6 +14,7 @@ import Header from "./components/Header";
 import MetricCard from "./components/MetricCard";
 import Inventory from "./pages/Inventory";
 import Transfers from "./pages/Transfers";
+import Activity from "./pages/Activity";
 import StockMitraAssistant from "./components/StockMitraAssistant";
 
 import { parseCommand } from "./utils/commandParser";
@@ -72,7 +72,7 @@ function Dashboard({
         {
           title: "Low-stock Alerts",
           value: Number(dashboard.low_stock_positions ?? 0).toLocaleString(
-            "en-IN"
+            "en-IN",
           ),
           description: "Positions below safety stock",
           icon: AlertTriangle,
@@ -81,7 +81,7 @@ function Dashboard({
         {
           title: "Pending Transfers",
           value: Number(dashboard.pending_transfers ?? 0).toLocaleString(
-            "en-IN"
+            "en-IN",
           ),
           description: `${dashboard.pending_transfer_units ?? 0} units awaiting approval`,
           icon: ArrowLeftRight,
@@ -136,9 +136,7 @@ function Dashboard({
           <DashboardSkeleton />
         ) : error && !dashboard ? (
           <div className="rounded-2xl border border-rose-200 bg-white p-6">
-            <p className="font-semibold text-rose-700">
-              Dashboard unavailable
-            </p>
+            <p className="font-semibold text-rose-700">Dashboard unavailable</p>
             <p className="mt-2 text-sm text-slate-500">{error}</p>
             <button
               type="button"
@@ -158,8 +156,7 @@ function Dashboard({
 
         {error && dashboard && (
           <p className="mt-3 text-sm text-rose-600">
-            Refresh failed: {error}. Showing the last successfully loaded
-            data.
+            Refresh failed: {error}. Showing the last successfully loaded data.
           </p>
         )}
       </section>
@@ -272,13 +269,13 @@ function App() {
 
     if (parsed.intent !== "SUGGEST_TRANSFER") {
       throw new Error(
-        "This workflow currently supports stock transfers. Inventory queries will be connected in the next milestone."
+        "This workflow currently supports stock transfers. Inventory queries will be connected in the next milestone.",
       );
     }
 
     if (parsed.stockCondition) {
       throw new Error(
-        "Filtered transfers are not supported in this first integration. Please specify a particular product or SKU."
+        "Filtered transfers are not supported in this first integration. Please specify a particular product or SKU.",
       );
     }
 
@@ -311,22 +308,20 @@ function App() {
             sku: item.sku,
             name: item.product_name,
           },
-        ])
+        ]),
       ).values(),
     ];
 
     // 5. Apply exact SKU matching when provided.
     if (parsed.sku) {
       products = products.filter(
-        (product) =>
-          product.sku?.toUpperCase() === parsed.sku.toUpperCase()
+        (product) => product.sku?.toUpperCase() === parsed.sku.toUpperCase(),
       );
     }
 
     // 6. Apply recognised product attributes.
     products = products.filter((product) => {
-      const searchableName =
-        `${product.name} ${product.sku}`.toLowerCase();
+      const searchableName = `${product.name} ${product.sku}`.toLowerCase();
 
       const colourMatches = parsed.attributes.colour
         ? searchableName.includes(parsed.attributes.colour.toLowerCase())
@@ -344,13 +339,13 @@ function App() {
 
     if (products.length === 0) {
       throw new Error(
-        `I couldn't find a matching product for "${searchTerm}". Try a more specific product name or SKU.`
+        `I couldn't find a matching product for "${searchTerm}". Try a more specific product name or SKU.`,
       );
     }
 
     if (products.length > 1) {
       throw new Error(
-        `I found ${products.length} matching products. Please specify the exact product SKU to avoid selecting the wrong item.`
+        `I found ${products.length} matching products. Please specify the exact product SKU to avoid selecting the wrong item.`,
       );
     }
 
@@ -409,6 +404,8 @@ function App() {
             <Inventory />
           ) : activePage === "Transfers" ? (
             <Transfers />
+          ) : activePage === "Activity" ? (
+            <Activity />
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
               <h2 className="text-xl font-semibold text-ink">{activePage}</h2>

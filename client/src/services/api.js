@@ -137,3 +137,36 @@ export async function rejectTransfer(transferId) {
 
   return result.data;
 }
+
+
+export async function getActivity({
+  page = 1,
+  limit = 10,
+  branchId = "",
+  movementType = "all",
+} = {}) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+    movementType,
+  });
+
+  if (branchId) {
+    params.set("branchId", String(branchId));
+  }
+
+  const response = await fetch(
+    `${API_BASE_URL}/activity?${params.toString()}`
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(
+      result.message || "Unable to fetch activity"
+    );
+  }
+
+  return result.data;
+}
+

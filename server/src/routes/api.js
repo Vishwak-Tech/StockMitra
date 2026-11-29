@@ -15,6 +15,7 @@ const {
 
 const express = require("express");
 const { checkDatabaseConnection } = require("../config/db");
+const { getActivity } = require("../services/activityService");
 
 const router = express.Router();
 
@@ -330,6 +331,39 @@ router.post("/transfers/:id/reject", async (req, res) => {
       success: false,
       code: error.code || "TRANSFER_REJECTION_FAILED",
       message: error.message || "Unable to reject transfer",
+    });
+  }
+});
+
+router.get("/activity", async (req, res) => {
+  try {
+    const {
+      page = "1",
+      limit = "10",
+      branchId,
+      movementType = "all",
+    } = req.query;
+
+    const data = await getActivity({
+      page,
+      limit,
+      branchId,
+      movementType,
+    });
+
+    return res.status(200).json({
+      success: true,
+      code: "ACTIVITY_FETCHED",
+      message: "Stock movement history retrieved successfully",
+      data,
+    });
+  } catch (error) {
+    console.error("Activity fetch failed:", error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || "ACTIVITY_FETCH_FAILED",
+      message: error.message || "Unable to retrieve activity",
     });
   }
 });
