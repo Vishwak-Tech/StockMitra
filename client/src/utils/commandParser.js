@@ -89,10 +89,12 @@ const RAW_ATTRIBUTES = {
     Orange: ["orange", "नारंगी", "నారింజ"],
   },
   fabric: {
-    "Kanjivaram Silk": ["kanjivaram", "kanjeevaram", "kanchipuram", "कांजीवरम", "कांचीवरम", "కాంజీవరం", "కంచి"],
-    "Banarasi Silk": ["banarasi", "banarsi", "बनारसी", "బనారసి"],
-    "Pochampally Ikat": ["pochampally", "ikat", "पोचमपल्ली", "పోచంపల్లి", "ఇక్కత్"],
-    Chanderi: ["chanderi", "चंदेरी", "చందేరి"],
+    "Kanjivaram Silk": [
+      "kanjivaram", "kanjeevaram", "kanchivaram", "kancheevaram", "kanchipuram", "kancheepuram",
+      "kanjipuram", "kanjivaram silk", "conjeevaram", "कांजीवरम", "कांचीवरम", "కాంజీవరం", "కంచి"],
+    "Banarasi Silk": ["banarasi", "banarsi", "banaras", "benarasi", "benarasi", "banarsee", "बनारसी", "బనారసి"],
+    "Pochampally Ikat": ["pochampally", "pochampalli", "pochampalle", "pochampalli", "ikat", "ikkat", "पोचमपल्ली", "పోచంపల్లి", "ఇక్కత్"],
+    Chanderi: ["chanderi", "chanderee", "chandheri", "चंदेरी", "చందేరి"],
   },
 };
 
@@ -267,12 +269,72 @@ function uniqueBranches(mentions) {
   return [...seen.values()];
 }
 
-function extractAttributes(text) {
+
+/** Levenshtein distance, bailing out once it exceeds `max`. */
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      rowMin = Math.min(rowMin, cur[j]);
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * Typo tolerance for long Latin attribute words ("kanchivaram", "banarsee").
+ * Only words of 6+ letters are considered, with 1 edit allowed up to 7 letters
+ * and 2 beyond that. If two different attributes tie, nothing is matched.
+ */
+function fuzzyAttributeMatch(token) {
+  if (token.length < 6) return null;
+  const max = token.length <= 7 ? 1 : 2;
+  let best = { dist: max + 1, hits: new Set() };
+  for (const [field, values] of Object.entries(ATTRIBUTE_MAP)) {
+    for (const [canonical, aliases] of Object.entries(values)) {
+      for (const alias of aliases) {
+        if (!isLatin(alias) || alias.length < 6) continue;
+        const d = editDistance(token, alias, max);
+        if (d < best.dist) best = { dist: d, hits: new Set([`${field}|${canonical}`]) };
+        else if (d === best.dist) best.hits.add(`${field}|${canonical}`);
+      }
+    }
+  }
+  if (best.dist > max || best.hits.size !== 1) return null;
+  const [field, canonical] = [...best.hits][0].split("|");
+  return { field, canonical };
+}
+
+function extractAttributes(text, blockedSpans = []) {
   const attributes = {};
   const spans = [];
+  const fuzzy = {}; // field -> Set of canonical values found by typo-tolerant match
+
+  // Typo-tolerant pass over Latin words not already covered by a branch or exact match.
+  const exactSpans = [];
+  for (const values of Object.values(ATTRIBUTE_MAP)) {
+    for (const aliases of Object.values(values)) {
+      for (const a of aliases) exactSpans.push(...findAliasSpans(text, a));
+    }
+  }
+  for (const m of text.matchAll(/[a-z]{6,}/g)) {
+    const span = { start: m.index, end: m.index + m[0].length };
+    const covered = [...blockedSpans, ...exactSpans].some((b) => span.start < b.end && span.end > b.start);
+    if (covered || COMMAND_WORDS.has(m[0])) continue;
+    const hit = fuzzyAttributeMatch(m[0]);
+    if (!hit) continue;
+    (fuzzy[hit.field] ??= new Set()).add(hit.canonical);
+    spans.push(span);
+  }
 
   for (const [field, values] of Object.entries(ATTRIBUTE_MAP)) {
-    const matched = [];
+    const matched = [...(fuzzy[field] || [])];
     for (const [canonical, aliases] of Object.entries(values)) {
       const found = aliases.flatMap((a) => findAliasSpans(text, a));
       if (found.length) {
@@ -399,7 +461,7 @@ export function parseCommand(input) {
   const sku = skus[0] || null;
 
   const mentions = findBranches(masked);
-  const { attributes, spans: attributeSpans } = extractAttributes(masked);
+  const { attributes, spans: attributeSpans } = extractAttributes(masked, mentions);
 
   if (attributes.colourAmbiguous || attributes.fabricAmbiguous) {
     return makeFailure(

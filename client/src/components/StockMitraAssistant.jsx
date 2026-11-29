@@ -1,25 +1,47 @@
 
 import { useState } from "react";
-import { ArrowRight, CheckCircle2, Keyboard, Send, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Keyboard,
+  LoaderCircle,
+  Sparkles,
+  AlertCircle,
+} from "lucide-react";
 
 export default function StockMitraAssistant({ onCommandSubmit }) {
   const [command, setCommand] = useState("");
-  const [submittedCommand, setSubmittedCommand] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
     const trimmedCommand = command.trim();
+    if (!trimmedCommand || loading) return;
 
-    if (!trimmedCommand) return;
+    setLoading(true);
+    setResult(null);
 
-    setSubmittedCommand(trimmedCommand);
-    onCommandSubmit?.(trimmedCommand);
+    try {
+      const response = await onCommandSubmit(trimmedCommand);
+      setResult({
+        success: true,
+        message: response?.message || "Command processed.",
+      });
+    } catch (error) {
+      setResult({
+        success: false,
+        message: error.message || "Unable to process this command.",
+      });
+    } finally {
+      setLoading(false);
+    }
   }
 
   function handleChange(event) {
     setCommand(event.target.value);
-    setSubmittedCommand("");
+    setResult(null);
   }
 
   return (
@@ -53,45 +75,66 @@ export default function StockMitraAssistant({ onCommandSubmit }) {
             id="stockmitra-command"
             value={command}
             onChange={handleChange}
-            placeholder="Example: Find excess Red Kanjivaram sarees in Hyderabad and check whether Vijayawada needs stock..."
+            placeholder="Example: Transfer Red Kanjivaram sarees from Hyderabad to Vijayawada"
             rows={3}
-            maxLength={1000}
-            className="w-full resize-y rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-ink outline-none transition placeholder:text-slate-400 focus:border-brand focus:ring-2 focus:ring-brand/10"
+            maxLength={500}
+            disabled={loading}
+            className="w-full resize-y rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-ink outline-none transition placeholder:text-slate-400 focus:border-brand focus:ring-2 focus:ring-brand/10 disabled:opacity-60"
           />
 
           <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <Keyboard size={15} />
-              <span>
-                Type normally or dictate using Wispr Flow
-              </span>
+              <span>Type normally or dictate using Wispr Flow</span>
             </div>
 
             <button
               type="submit"
-              disabled={!command.trim()}
+              disabled={!command.trim() || loading}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Analyze command
-              <ArrowRight size={16} />
+              {loading ? (
+                <>
+                  <LoaderCircle size={16} className="animate-spin" />
+                  Processing...
+                </>
+              ) : (
+                <>
+                  Analyze command
+                  <ArrowRight size={16} />
+                </>
+              )}
             </button>
           </div>
         </form>
 
-        {submittedCommand && (
-          <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
-              <CheckCircle2 size={17} />
-              Command received successfully
+        {result && (
+          <div
+            className={`mt-5 rounded-xl border p-4 ${
+              result.success
+                ? "border-emerald-200 bg-emerald-50"
+                : "border-rose-200 bg-rose-50"
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 text-sm font-semibold ${
+                result.success ? "text-emerald-800" : "text-rose-800"
+              }`}
+            >
+              {result.success ? (
+                <CheckCircle2 size={17} />
+              ) : (
+                <AlertCircle size={17} />
+              )}
+              {result.success ? "Command processed" : "Action required"}
             </div>
 
-            <p className="mt-2 text-sm leading-6 text-emerald-900">
-              {submittedCommand}
-            </p>
-
-            <p className="mt-3 border-t border-emerald-200 pt-3 text-xs leading-5 text-emerald-700">
-              Command understanding and inventory execution will be connected
-              in the next milestone. No inventory has been changed.
+            <p
+              className={`mt-2 text-sm leading-6 ${
+                result.success ? "text-emerald-900" : "text-rose-900"
+              }`}
+            >
+              {result.message}
             </p>
           </div>
         )}
@@ -99,4 +142,3 @@ export default function StockMitraAssistant({ onCommandSubmit }) {
     </section>
   );
 }
-

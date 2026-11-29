@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from "react";
 import {
   IndianRupee,
@@ -13,9 +14,16 @@ import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
 import MetricCard from "./components/MetricCard";
 import Inventory from "./pages/Inventory";
-import { getDashboardSummary } from "./services/api";
 import Transfers from "./pages/Transfers";
 import StockMitraAssistant from "./components/StockMitraAssistant";
+
+import { parseCommand } from "./utils/commandParser";
+
+import {
+  getDashboardSummary,
+  getInventory,
+  createTransferRecommendation,
+} from "./services/api";
 
 function formatCurrency(value) {
   return new Intl.NumberFormat("en-IN", {
@@ -38,7 +46,13 @@ function DashboardSkeleton() {
   );
 }
 
-function Dashboard({ dashboard, loading, error, loadDashboard }) {
+function Dashboard({
+  dashboard,
+  loading,
+  error,
+  loadDashboard,
+  onAssistantCommand,
+}) {
   const metrics = dashboard
     ? [
         {
@@ -58,7 +72,7 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
         {
           title: "Low-stock Alerts",
           value: Number(dashboard.low_stock_positions ?? 0).toLocaleString(
-            "en-IN",
+            "en-IN"
           ),
           description: "Positions below safety stock",
           icon: AlertTriangle,
@@ -67,7 +81,7 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
         {
           title: "Pending Transfers",
           value: Number(dashboard.pending_transfers ?? 0).toLocaleString(
-            "en-IN",
+            "en-IN"
           ),
           description: `${dashboard.pending_transfer_units ?? 0} units awaiting approval`,
           icon: ArrowLeftRight,
@@ -99,7 +113,9 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
           Refresh data
         </button>
       </section>
-      <StockMitraAssistant />
+
+      <StockMitraAssistant onCommandSubmit={onAssistantCommand} />
+
       <section>
         <div className="mb-4 flex items-center justify-between">
           <div>
@@ -120,7 +136,9 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
           <DashboardSkeleton />
         ) : error && !dashboard ? (
           <div className="rounded-2xl border border-rose-200 bg-white p-6">
-            <p className="font-semibold text-rose-700">Dashboard unavailable</p>
+            <p className="font-semibold text-rose-700">
+              Dashboard unavailable
+            </p>
             <p className="mt-2 text-sm text-slate-500">{error}</p>
             <button
               type="button"
@@ -140,7 +158,8 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
 
         {error && dashboard && (
           <p className="mt-3 text-sm text-rose-600">
-            Refresh failed: {error}. Showing the last successfully loaded data.
+            Refresh failed: {error}. Showing the last successfully loaded
+            data.
           </p>
         )}
       </section>
@@ -242,6 +261,122 @@ function App() {
     }
   }, []);
 
+  // Process commands submitted through the StockMitra Assistant.
+  async function handleAssistantCommand(command) {
+    const parsed = parseCommand(command);
+
+    // 1. Validate parser output.
+    if (!parsed.success) {
+      throw new Error(parsed.message);
+    }
+
+    if (parsed.intent !== "SUGGEST_TRANSFER") {
+      throw new Error(
+        "This workflow currently supports stock transfers. Inventory queries will be connected in the next milestone."
+      );
+    }
+
+    if (parsed.stockCondition) {
+      throw new Error(
+        "Filtered transfers are not supported in this first integration. Please specify a particular product or SKU."
+      );
+    }
+
+    // 2. Resolve a searchable product term.
+    const searchTerm =
+      parsed.sku ||
+      parsed.productQuery ||
+      parsed.attributes.fabric?.split(" ")[0] ||
+      parsed.attributes.colour;
+
+    if (!searchTerm) {
+      throw new Error("Please specify a product name or SKU.");
+    }
+
+    // 3. Search products using existing inventory API.
+    const inventory = await getInventory({
+      search: searchTerm,
+      page: 1,
+      limit: 50,
+      status: "all",
+    });
+
+    // 4. Deduplicate product records across branches.
+    let products = [
+      ...new Map(
+        inventory.items.map((item) => [
+          item.product_id,
+          {
+            id: item.product_id,
+            sku: item.sku,
+            name: item.product_name,
+          },
+        ])
+      ).values(),
+    ];
+
+    // 5. Apply exact SKU matching when provided.
+    if (parsed.sku) {
+      products = products.filter(
+        (product) =>
+          product.sku?.toUpperCase() === parsed.sku.toUpperCase()
+      );
+    }
+
+    // 6. Apply recognised product attributes.
+    products = products.filter((product) => {
+      const searchableName =
+        `${product.name} ${product.sku}`.toLowerCase();
+
+      const colourMatches = parsed.attributes.colour
+        ? searchableName.includes(parsed.attributes.colour.toLowerCase())
+        : true;
+
+      const fabricMatches = parsed.attributes.fabric
+        ? parsed.attributes.fabric
+            .toLowerCase()
+            .split(/\s+/)
+            .every((word) => searchableName.includes(word))
+        : true;
+
+      return colourMatches && fabricMatches;
+    });
+
+    if (products.length === 0) {
+      throw new Error(
+        `I couldn't find a matching product for "${searchTerm}". Try a more specific product name or SKU.`
+      );
+    }
+
+    if (products.length > 1) {
+      throw new Error(
+        `I found ${products.length} matching products. Please specify the exact product SKU to avoid selecting the wrong item.`
+      );
+    }
+
+    const product = products[0];
+
+    // 7. Backend calculates the safe transfer quantity.
+    const recommendation = await createTransferRecommendation({
+      productId: product.id,
+      sourceBranchId: parsed.sourceBranch.id,
+      destinationBranchId: parsed.destinationBranch.id,
+    });
+
+    // 8. Navigate to Transfers for explicit owner review.
+    setActivePage("Transfers");
+
+    const quantityNote = parsed.quantity
+      ? ` You requested ${parsed.quantity} units, but the system calculates the safe transferable quantity using live inventory and safety rules.`
+      : "";
+
+    return {
+      message: recommendation.existing
+        ? `A pending recommendation already exists for ${product.name}. Review it in Transfer History.${quantityNote}`
+        : `A recommendation for ${product.name} from ${parsed.sourceBranch.name} to ${parsed.destinationBranch.name} has been created. Review the calculated quantity and approve it on the Transfers page.${quantityNote}`,
+    };
+  }
+
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
@@ -268,6 +403,7 @@ function App() {
               loading={loading}
               error={error}
               loadDashboard={loadDashboard}
+              onAssistantCommand={handleAssistantCommand}
             />
           ) : activePage === "Inventory" ? (
             <Inventory />
