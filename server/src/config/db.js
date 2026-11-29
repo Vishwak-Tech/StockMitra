@@ -5,7 +5,6 @@ const pool = new Pool({
   max: Number(process.env.PGPOOL_MAX || 5),
   idleTimeoutMillis: 10000,
   connectionTimeoutMillis: 10000,
-  options: "-c search_path=public",
 });
 
 pool.on("error", (error) => {

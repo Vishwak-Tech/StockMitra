@@ -5,7 +5,7 @@ async function getDashboardSummary() {
   const sql = `
     WITH metrics AS (
       SELECT *
-      FROM v_inventory_metrics
+      FROM public.v_inventory_metrics
     ),
 
     inventory_summary AS (
