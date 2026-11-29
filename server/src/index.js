@@ -1,24 +1,8 @@
 
-require("dotenv").config();
-
-const express = require("express");
+const app = require("./app");
 const { pool } = require("./config/db");
-const apiRoutes = require("./routes/api");
 
-const app = express();
 const PORT = process.env.PORT || 4000;
-
-app.use(express.json());
-
-app.use("/api", apiRoutes);
-
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    code: "ROUTE_NOT_FOUND",
-    message: "Requested API route does not exist",
-  });
-});
 
 const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`StockMitra API running on port ${PORT}`);
