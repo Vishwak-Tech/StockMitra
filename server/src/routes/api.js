@@ -30,8 +30,7 @@ router.get("/health", async (req, res) => {
       message: "StockMitra API is running",
       data: {
         api: "healthy",
-        database: "connected",
-        databaseTime: database.databaseTime,
+        ...database,
       },
     });
   } catch (error) {
@@ -44,6 +43,7 @@ router.get("/health", async (req, res) => {
     });
   }
 });
+
 
 router.get("/dashboard", async (req, res) => {
   try {
