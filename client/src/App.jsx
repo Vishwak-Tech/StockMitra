@@ -6,8 +6,6 @@ import {
   ArrowLeftRight,
   Package,
   RefreshCw,
-  Sparkles,
-  Mic,
   ArrowUpRight,
 } from "lucide-react";
 
@@ -17,6 +15,7 @@ import MetricCard from "./components/MetricCard";
 import Inventory from "./pages/Inventory";
 import { getDashboardSummary } from "./services/api";
 import Transfers from "./pages/Transfers";
+import StockMitraAssistant from "./components/StockMitraAssistant";
 
 function formatCurrency(value) {
   return new Intl.NumberFormat("en-IN", {
@@ -100,37 +99,7 @@ function Dashboard({ dashboard, loading, error, loadDashboard }) {
           Refresh data
         </button>
       </section>
-
-      <section className="rounded-2xl border border-emerald-100 bg-gradient-to-r from-emerald-50 to-white p-5 sm:p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="rounded-xl bg-brand p-3 text-white">
-              <Sparkles size={22} />
-            </div>
-
-            <div>
-              <h3 className="font-semibold text-ink">
-                Meet your StockMitra Assistant
-              </h3>
-              <p className="mt-1 text-sm text-slate-600">
-                Discover excess stock, identify shortages and recommend safe
-                transfers.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled
-            title="Command interface is coming in the next milestone"
-            className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white opacity-80"
-          >
-            <Mic size={17} />
-            Voice commands coming next
-          </button>
-        </div>
-      </section>
-
+      <StockMitraAssistant />
       <section>
         <div className="mb-4 flex items-center justify-between">
           <div>
