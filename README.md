@@ -462,15 +462,6 @@ StockMitra is a hackathon prototype, not a production retail ERP.
 - Explanations are English-only in the current demo.
 - No predictive demand forecasting.
 
-## Roadmap
-
-- [ ] Integrate real billing and POS systems
-- [ ] Add secure authentication and branch-level permissions
-- [ ] Support configurable replenishment policies
-- [ ] Add CSV imports from existing retail systems
-- [ ] Explore demand forecasting and seasonal analysis
-- [ ] Expand multilingual voice and explanation support
-
 ---
 
 <div align="center">
