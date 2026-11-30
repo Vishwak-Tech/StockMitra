@@ -425,7 +425,6 @@ StockMitra/
 ```bash
 cd server
 npm install
-npm test
 ```
 
 The backend uses Node.js's built-in test runner.
@@ -436,7 +435,6 @@ The backend uses Node.js's built-in test runner.
 cd client
 npm install
 npm run build
-npm run lint
 ```
 
 ---
